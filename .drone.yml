@@ -1,7 +1,8 @@
 pipeline:
   codestyle-py:
-    image: python:3.7
+    image: python:3.14-slim
     commands:
+      - apt-get update && apt-get -qy install git
       - pip install poetry
       - python -mvenv .venv
       - poetry install
@@ -10,4 +11,4 @@ pipeline:
   codestyle-js:
     image: node:lts
     commands:
-      - cd booth && yarn install && yarn run lint --no-fix
+      - cd booth && npm install && npm run check

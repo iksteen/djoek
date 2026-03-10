@@ -1,62 +1,54 @@
 <template>
-  <div @click="$emit('activate')">
+  <div @click="emit('activate')">
     <div
       v-if="!activated"
-      class="my-3 d-flex align-center"
+      class="my-3 d-flex align-center playlist-row"
     >
-      <div
-        class="text-truncate mr-auto"
-        v-text="title"
-      />
-      <div
-        class="ml-1 grey--text text--lighten-1"
-        v-text="duration"
-      />
+      <div class="text-truncate mr-auto">
+        {{ title }}
+      </div>
+      <div class="ml-1 text-medium-emphasis">
+        {{ duration }}
+      </div>
       <div
         v-if="rating !== null"
-        class="ml-1 caption  grey--text text--lighten-1"
+        class="ml-1 caption text-medium-emphasis"
       >
         ({{ rating }})
       </div>
     </div>
     <div
-      v-if="activated"
+      v-else
       class="my-3"
     >
-      <item-card :item="item">
-        <template v-slot:actions>
+      <ItemCard
+        v-if="item"
+        :item="item"
+      >
+        <template #actions>
           <slot name="actions" />
         </template>
-      </item-card>
+      </ItemCard>
     </div>
   </div>
 </template>
 
-<script>
-  import ItemCard from './ItemCard'
-  import { formatDuration, formatRating } from '../utils'
+<script setup lang="ts">
+import { computed } from 'vue'
+import ItemCard from './ItemCard.vue'
+import { formatDuration, formatRating } from '../utils'
+import type { Song } from '../types'
 
-  export default {
-    name: 'PlaylistItem',
-    components: {
-      ItemCard,
-    },
+const props = defineProps<{
+  item: Song | null
+  activated?: boolean
+}>()
 
-    props: {
-      item: Object,
-      activated: Boolean,
-    },
+const emit = defineEmits<{
+  activate: []
+}>()
 
-    computed: {
-      title () {
-        return this.item ? this.item.title : 'unknown'
-      },
-      duration () {
-        return formatDuration(this.item ? this.item.duration : null)
-      },
-      rating () {
-        return formatRating(this.item)
-      },
-    },
-  }
+const title = computed(() => (props.item ? props.item.title : 'unknown'))
+const duration = computed(() => formatDuration(props.item ? props.item.duration : null))
+const rating = computed(() => formatRating(props.item))
 </script>

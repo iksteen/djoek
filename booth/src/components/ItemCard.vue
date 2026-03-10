@@ -1,22 +1,21 @@
 <template>
   <v-card
-    class="mx-auto"
-    outlined
+    class="item-card mx-auto"
+    variant="outlined"
     :disabled="disabled"
     :loading="loading"
   >
-    <v-card-text
-      class="subtitle-1"
-    >
+    <v-card-text class="subtitle-1">
       <div class="d-flex align-center">
         <div
-          class="white--text"
-          v-text="item.title"
-        />
-        <div
-          class="ml-auto"
-          v-text="duration"
-        />
+          class="white--text item-title"
+          :title="item.title"
+        >
+          {{ item.title }}
+        </div>
+        <div class="ml-auto">
+          {{ duration }}
+        </div>
         <div
           v-if="rating !== null"
           class="pl-1 caption"
@@ -34,11 +33,11 @@
     <v-card-actions>
       <v-spacer />
       <slot name="actions" />
-      <v-tooltip bottom>
-        <template v-slot:activator="{ on }">
+      <v-tooltip location="bottom">
+        <template #activator="{ props: tooltipProps }">
           <v-btn
             icon
-            v-on="on"
+            v-bind="tooltipProps"
             @click.stop="preview"
           >
             <v-icon>mdi-open-in-new</v-icon>
@@ -50,32 +49,25 @@
   </v-card>
 </template>
 
-<script>
-  import { formatDuration, formatRating } from '../utils'
+<script setup lang="ts">
+import { computed } from 'vue'
+import { formatDuration, formatRating } from '../utils'
+import type { Song } from '../types'
 
-  export default {
-    name: 'ItemCard',
+const props = defineProps<{
+  item: Song
+  disabled?: boolean
+  loading?: boolean
+}>()
 
-    props: {
-      item: Object,
-      disabled: Boolean,
-      loading: Boolean,
-    },
+const duration = computed(() => formatDuration(props.item.duration))
+const rating = computed(() => formatRating(props.item))
 
-    computed: {
-      duration () {
-        return formatDuration(this.item.duration)
-      },
-
-      rating () {
-        return formatRating(this.item)
-      },
-    },
-
-    methods: {
-      preview () {
-        window.open(this.item.previewUrl, '_blank', 'noopener,noreferrer')
-      },
-    },
+function preview(): void {
+  if (!props.item.previewUrl) {
+    return
   }
+
+  window.open(props.item.previewUrl, '_blank', 'noopener,noreferrer')
+}
 </script>

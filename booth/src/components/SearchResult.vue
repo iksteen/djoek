@@ -1,30 +1,30 @@
 <template>
   <div class="mt-4">
-    <item-card
+    <ItemCard
       :item="item"
       :disabled="disabled"
       :loading="loading"
     >
-      <template v-slot:actions>
-        <v-tooltip bottom>
-          <template v-slot:activator="{ on }">
+      <template #actions>
+        <v-tooltip location="bottom">
+          <template #activator="{ props }">
             <v-btn
               v-if="provider !== 'local'"
               icon
-              v-on="on"
-              @click="$emit('download')"
+              v-bind="props"
+              @click="emit('download')"
             >
               <v-icon>mdi-cloud-download</v-icon>
             </v-btn>
           </template>
           <span>Add to library</span>
         </v-tooltip>
-        <v-tooltip bottom>
-          <template v-slot:activator="{ on }">
+        <v-tooltip location="bottom">
+          <template #activator="{ props }">
             <v-btn
               icon
-              v-on="on"
-              @click="$emit('enqueue')"
+              v-bind="props"
+              @click="emit('enqueue')"
             >
               <v-icon>mdi-play</v-icon>
             </v-btn>
@@ -32,25 +32,23 @@
           <span>Add to playlist</span>
         </v-tooltip>
       </template>
-    </item-card>
+    </ItemCard>
   </div>
 </template>
 
-<script>
-  import ItemCard from './ItemCard'
+<script setup lang="ts">
+import ItemCard from './ItemCard.vue'
+import type { Song } from '../types'
 
-  export default {
-    name: 'SearchResult',
+defineProps<{
+  provider?: string
+  item: Song
+  disabled?: boolean
+  loading?: boolean
+}>()
 
-    components: {
-      ItemCard,
-    },
-
-    props: {
-      provider: String,
-      item: Object,
-      disabled: Boolean,
-      loading: Boolean,
-    },
-  }
+const emit = defineEmits<{
+  download: []
+  enqueue: []
+}>()
 </script>

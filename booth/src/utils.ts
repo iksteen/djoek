@@ -1,4 +1,6 @@
-export function formatDuration (duration) {
+import type { Song } from './types'
+
+export function formatDuration(duration: number | null): string {
   if (duration === null) {
     return '-:--'
   }
@@ -8,14 +10,15 @@ export function formatDuration (duration) {
   return `${minutes}:${`00${seconds}`.slice(-2)}`
 }
 
-export function formatRating (song) {
+export function formatRating(song: Song | null): string | null {
   if (song === null || song.upvotes === null || song.downvotes === null) {
     return null
   }
-  const { upvotes, downvotes } = song
-  if (upvotes === 0 && downvotes === 0) {
+
+  const rating = song.upvotes - song.downvotes
+  if (song.upvotes === 0 && song.downvotes === 0) {
     return '\u2013'
   }
-  const rating = upvotes - downvotes
+
   return rating > 0 ? `+${rating}` : `${rating}`
 }

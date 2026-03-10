@@ -1,27 +1,28 @@
 <template>
-  <v-tooltip bottom>
-    <template v-slot:activator="{ on }">
+  <v-tooltip location="bottom">
+    <template #activator="{ props }">
       <v-btn
         class="mx-2"
-        outlined
-        fab
-        x-small
-        v-on="on"
-        @click="$emit('click')"
+        variant="outlined"
+        icon
+        size="small"
+        v-bind="props"
+        @click="emit('click')"
       >
         <v-icon>{{ icon }}</v-icon>
       </v-btn>
     </template>
-    <span v-text="tooltip" />
+    <span>{{ tooltip }}</span>
   </v-tooltip>
 </template>
 
-<script>
-  export default {
-    name: 'SearchButton',
-    props: {
-      icon: String,
-      tooltip: String,
-    },
-  }
+<script setup lang="ts">
+defineProps<{
+  icon: string
+  tooltip: string
+}>()
+
+const emit = defineEmits<{
+  click: []
+}>()
 </script>

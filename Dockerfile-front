@@ -1,9 +1,9 @@
 FROM node:lts
-COPY booth/package.json booth/yarn.lock /app/booth/
+COPY booth/package.json booth/package-lock.json /app/booth/
 WORKDIR /app/booth
-RUN yarn install
+RUN npm install
 COPY booth /app/booth
-RUN yarn build
+RUN npm run build
 
 FROM nginx:latest
 COPY conf/default.conf /etc/nginx/conf.d/default.conf

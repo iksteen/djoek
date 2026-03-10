@@ -1,5 +1,8 @@
 <template>
-  <v-container fluid>
+  <v-container
+    fluid
+    class="booth-grid"
+  >
     <v-row>
       <v-col
         cols="12"
@@ -7,7 +10,7 @@
         order="2"
         order-md="1"
       >
-        <search />
+        <SearchPanel />
       </v-col>
       <v-col
         cols="12"
@@ -15,21 +18,13 @@
         order="1"
         order-md="2"
       >
-        <playlist />
+        <PlaylistPanel />
       </v-col>
     </v-row>
   </v-container>
 </template>
 
-<script>
-  import Search from './Search'
-  import Playlist from './Playlist'
-
-  export default {
-    name: 'Booth',
-    components: {
-      Search,
-      Playlist,
-    },
-  }
+<script setup lang="ts">
+import PlaylistPanel from './PlaylistPanel.vue'
+import SearchPanel from './SearchPanel.vue'
 </script>

@@ -1,0 +1,87 @@
+:root {
+  color-scheme: dark;
+  font-family: Roboto, sans-serif;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  background:
+    radial-gradient(circle at top, rgba(52, 69, 99, 0.35), transparent 40%),
+    #121212;
+}
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.auth-panel {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.booth-grid {
+  padding: 24px;
+}
+
+.panel-title {
+  margin-bottom: 8px;
+}
+
+.panel-subheader {
+  margin-bottom: 18px;
+  padding-left: 0;
+}
+
+.search-field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.search-actions {
+  display: flex;
+  align-items: center;
+  padding-bottom: 8px;
+}
+
+.empty-state {
+  margin-top: 16px;
+}
+
+.item-card {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playlist-row {
+  cursor: pointer;
+}
+
+@media (max-width: 960px) {
+  .booth-grid {
+    padding: 16px;
+  }
+
+  .search-field-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-actions {
+    justify-content: flex-end;
+    padding-bottom: 0;
+  }
+}

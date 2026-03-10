@@ -1,4 +1,4 @@
-FROM python:3.7
+FROM python:3.14-slim
 RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
 ADD https://github.com/Moonbase59/loudgain/raw/v0.6.8/bin/loudgain.static /usr/local/bin/loudgain
 RUN chmod 755 /usr/local/bin/loudgain
@@ -9,7 +9,7 @@ WORKDIR /app
 USER app
 COPY poetry.lock pyproject.toml /app/
 RUN mkdir /app/djoek && touch /app/djoek/__init__.py
-RUN poetry install --no-dev
+RUN poetry install --without=dev
 COPY migrate.py /app
 COPY djoek /app/djoek/
 CMD poetry run python migrate.py && \

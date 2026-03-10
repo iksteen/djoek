@@ -1,29 +1,26 @@
 <template>
-  <v-tooltip bottom>
-    <template v-slot:activator="{ on }">
+  <v-tooltip location="bottom">
+    <template #activator="{ props }">
       <v-btn
-        text
-        v-on="on"
-        @click.stop="$emit('click')"
+        variant="text"
+        v-bind="props"
+        @click.stop="emit('click')"
       >
-        <v-icon>
-          mdi-thumb-{{ direction }}
-        </v-icon>
-        <span class="ml-1">
-          ({{ votes }})
-        </span>
+        <v-icon>mdi-thumb-{{ direction }}</v-icon>
+        <span class="ml-1">({{ votes }})</span>
       </v-btn>
     </template>
     <span>Vote {{ direction }}</span>
   </v-tooltip>
 </template>
 
-<script>
-  export default {
-    name: 'VoteButton',
-    props: {
-      votes: Number,
-      direction: String,
-    },
-  }
+<script setup lang="ts">
+defineProps<{
+  votes: number | null
+  direction: 'up' | 'down'
+}>()
+
+const emit = defineEmits<{
+  click: []
+}>()
 </script>

@@ -1,88 +1,104 @@
 <template>
-  <v-app v-if="!$auth.loading">
-    <v-content>
-      <button
-        v-if="!isAuthenticated"
-        @click="login"
-      >
-        Log in
-      </button>
-      <booth v-if="isAuthenticated" />
-    </v-content>
+  <v-app>
+    <v-main>
+      <div class="app-shell">
+        <div
+          v-if="auth.loading"
+          class="auth-panel"
+        >
+          <v-progress-circular
+            indeterminate
+            size="32"
+          />
+        </div>
+        <div
+          v-else-if="!auth.isAuthenticated"
+          class="auth-panel"
+        >
+          <v-btn
+            color="primary"
+            size="large"
+            @click="handleLogin"
+          >
+            Log in
+          </v-btn>
+        </div>
+        <BoothView v-else />
+      </div>
+    </v-main>
   </v-app>
 </template>
 
-<script>
-  import Booth from './components/Booth'
-  import { mapActions, mapState } from 'vuex'
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, watch } from 'vue'
+import BoothView from './components/BoothView.vue'
+import { initAuth, loginWithRedirect, useAuthState } from './services/auth'
+import { usePlayer } from './composables/usePlayer'
 
-  export default {
-    name: 'App',
+const auth = useAuthState()
+const player = usePlayer()
+let updateHandle: number | null = null
 
-    components: {
-      Booth,
-    },
-
-    data () {
-      return {
-        updateHandle: null,
-      }
-    },
-
-    computed: {
-      isAuthenticated () {
-        return this.$auth.isAuthenticated
-      },
-
-      ...mapState(['connected']),
-    },
-
-    watch: {
-      connected () {
-        this.update()
-      },
-
-      isAuthenticated (authenticated) {
-        if (authenticated) {
-          this.update()
-        }
-      },
-    },
-
-    methods: {
-      login () {
-        this.$auth.loginWithRedirect()
-      },
-
-      async update () {
-        if (this.updateHandle !== null) {
-          clearTimeout(this.updateHandle)
-          this.updateHandle = null
-        }
-
-        try {
-          if (!this.isAuthenticated) {
-            return
-          }
-
-          await Promise.all([
-            this.updateStatus(),
-            this.updatePlaylist(),
-          ])
-        } finally {
-          if (!this.connected) {
-            this.updateHandle = setTimeout(
-              () => this.update(),
-              5000,
-            )
-          }
-        }
-      },
-
-      ...mapActions({
-        updateStatus: 'UPDATE_STATUS',
-        updatePlaylist: 'UPDATE_PLAYLIST',
-      }),
-    },
+function clearUpdateHandle(): void {
+  if (updateHandle !== null) {
+    window.clearTimeout(updateHandle)
+    updateHandle = null
   }
+}
+
+async function update(): Promise<void> {
+  clearUpdateHandle()
+
+  try {
+    if (!auth.isAuthenticated) {
+      return
+    }
+
+    await player.refreshAll()
+  } finally {
+    if (!player.connected) {
+      updateHandle = window.setTimeout(() => {
+        void update()
+      }, 5000)
+    }
+  }
+}
+
+async function handleLogin(): Promise<void> {
+  await loginWithRedirect()
+}
+
+onMounted(async () => {
+  await initAuth()
+  if (auth.isAuthenticated) {
+    player.connectEvents()
+    await update()
+  }
+})
+
+watch(
+  () => auth.isAuthenticated,
+  async (isAuthenticated) => {
+    if (!isAuthenticated) {
+      clearUpdateHandle()
+      player.disconnectEvents()
+      return
+    }
+
+    player.connectEvents()
+    await update()
+  },
+)
+
+watch(
+  () => player.connected,
+  async () => {
+    await update()
+  },
+)
+
+onBeforeUnmount(() => {
+  clearUpdateHandle()
+  player.disconnectEvents()
+})
 </script>
