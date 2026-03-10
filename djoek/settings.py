@@ -23,6 +23,11 @@ STATE_PATH = os.environ.get("DJOEK_STATE_PATH", "djoek.state")
 AUTH0_DOMAIN = os.environ.get("DJOEK_AUTH0_DOMAIN", "")
 AUTH0_AUDIENCE = os.environ.get("DJOEK_AUTH0_AUDIENCE", "")
 AUTH0_PARTIES = set(os.environ.get("DJOEK_AUTH0_PARTIES", "").split(","))
+AUTH0_ISSUER = os.environ.get("DJOEK_AUTH0_ISSUER", f"https://{AUTH0_DOMAIN}/")
+
+M2M_SHARED_SECRET = os.environ.get("DJOEK_M2M_SHARED_SECRET", "")
+M2M_AUDIENCE = os.environ.get("DJOEK_M2M_AUDIENCE", "")
+M2M_ISSUER = os.environ.get("DJOEK_M2M_ISSUER", "djoek-m2m")
 
 REMEMBER_RECENT = int(os.environ.get("DJOEK_REMEMBER_RECENT", "25"))
 

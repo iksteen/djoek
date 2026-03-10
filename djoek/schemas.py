@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Optional, Self, overload
+from typing import Self, overload
 
 from pydantic.main import BaseModel
 
@@ -8,25 +8,23 @@ from djoek.models import Song
 
 class ItemSchema(BaseModel):
     title: str
-    duration: Optional[Decimal] = None
+    duration: Decimal | None = None
     external_id: str
     preview_url: str
-    username: Optional[str] = None
-    upvotes: Optional[int] = None
-    downvotes: Optional[int] = None
+    username: str | None = None
+    upvotes: int | None = None
+    downvotes: int | None = None
 
     @classmethod
     @overload
-    def from_song(cls, song: None, *, is_authenticated: bool) -> None:
-        ...
+    def from_song(cls, song: None, *, is_authenticated: bool) -> None: ...
 
-    @classmethod  # noqa: F811
+    @classmethod
     @overload
-    def from_song(cls, song: Song, *, is_authenticated: bool) -> Self:
-        ...
+    def from_song(cls, song: Song, *, is_authenticated: bool) -> Self: ...
 
-    @classmethod  # noqa: F811
-    def from_song(cls, song: Optional[Song], *, is_authenticated: bool) -> Self | None:
+    @classmethod
+    def from_song(cls, song: Song | None, *, is_authenticated: bool) -> Self | None:
         if song is not None:
             return cls(
                 title=song.title,
@@ -37,13 +35,12 @@ class ItemSchema(BaseModel):
                 upvotes=song.upvotes,
                 downvotes=song.downvotes,
             )
-        else:
-            return None
+        return None
 
 
 class StatusSchema(BaseModel):
-    current_song: Optional[ItemSchema]
-    next_song: Optional[ItemSchema]
+    current_song: ItemSchema | None
+    next_song: ItemSchema | None
 
 
 class LibraryAddSchema(BaseModel):
@@ -60,5 +57,5 @@ class MetadataSchema(BaseModel):
     title: str
     tags: list[str]
     extension: str
-    preview_url: Optional[str]
-    duration: Optional[Decimal]
+    preview_url: str | None
+    duration: Decimal | None

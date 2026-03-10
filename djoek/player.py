@@ -1,10 +1,10 @@
 import asyncio
 import json
 import logging
-import os
 import random
 from base64 import urlsafe_b64decode
-from typing import Optional, cast
+from pathlib import Path
+from typing import cast
 
 import aiofiles
 from fastapi import FastAPI
@@ -19,6 +19,7 @@ from djoek.mpdclient import MPDClient, MPDCommandError
 from djoek.util import send_updates
 
 logger = logging.getLogger(__name__)
+MIN_PLAYLIST_LENGTH = 2
 
 
 async def setup_player(app: FastAPI) -> None:
@@ -32,19 +33,19 @@ async def shutdown_player(app: FastAPI) -> None:
 
 
 async def get_player(request: Request) -> "Player":
-    return cast(Player, request.app.state.player)
+    return cast("Player", request.app.state.player)
 
 
 class Player:
     mpd_client: MPDClient
     queue: list[Song]
-    current_song_id: Optional[int]
-    current_song: Optional[Song]
-    next_song_id: Optional[int]
-    next_song: Optional[Song]
+    current_song_id: int | None
+    current_song: Song | None
+    next_song_id: int | None
+    next_song: Song | None
     recent: list[int]
 
-    def __init__(self, manager: Manager, ws_clients: list[WebSocket]):
+    def __init__(self, manager: Manager, ws_clients: list[WebSocket]) -> None:
         self.manager = manager
         self.queue = []
         self.mpd_client = MPDClient(settings.MPD_HOST)
@@ -59,7 +60,7 @@ class Player:
         if not settings.STATE_PATH:
             return
         try:
-            async with aiofiles.open(settings.STATE_PATH, "r") as f:
+            async with aiofiles.open(settings.STATE_PATH) as f:
                 state = json.loads(await f.read())
         except Exception:
             logger.exception("Failed to load state")
@@ -123,7 +124,7 @@ class Player:
         status = await self.mpd_client.execute("status")
 
         playlistlength = int(status["playlistlength"])
-        if playlistlength < 2:
+        if playlistlength < MIN_PLAYLIST_LENGTH:
             while True:
                 song = await self.get_next_song()
                 if not song:
@@ -165,8 +166,8 @@ class Player:
         return False
 
     async def get_song_by_playlist_id(
-        self, playlist_song_id: Optional[int]
-    ) -> Optional[Song]:
+        self, playlist_song_id: int | None
+    ) -> Song | None:
         if playlist_song_id is None:
             return None
 
@@ -174,11 +175,17 @@ class Player:
         if not song_data:
             return None
 
-        basename, extension = os.path.splitext(song_data["file"])
-        song_external_id = urlsafe_b64decode(f"{basename}==")
+        song_file = song_data["file"]
+        if isinstance(song_file, bytes):
+            song_file = song_file.decode("utf-8")
+
+        song_path = Path(song_file)
+        basename = song_path.stem
+        extension = song_path.suffix
+        song_external_id = urlsafe_b64decode(f"{basename}==").decode("utf-8")
         try:
             return cast(
-                Song,
+                "Song",
                 await self.manager.get(
                     Song.select(Song, User)
                     .join(User, JOIN.LEFT_OUTER)
@@ -191,7 +198,7 @@ class Player:
         except Song.DoesNotExist:
             return None
 
-    async def get_next_song(self) -> Optional[Song]:
+    async def get_next_song(self) -> Song | None:
         if self.queue:
             return self.queue.pop(0)
 
@@ -209,7 +216,7 @@ class Player:
 
             # Normalize rating to start at 1.
             min_rating = min(songs.values())
-            for key in songs.keys():
+            for key in songs:
                 songs[key] -= min_rating - 1
 
             recent = self.recent.copy()
@@ -219,19 +226,24 @@ class Player:
             # If length of songs is 1 the recent slicing will not work as expected.
             if len(songs) > 1:
                 for recent_id in recent[-min(len(recent), len(songs) - 1) :]:
-                    if recent_id in songs:
-                        del songs[recent_id]
+                    songs.pop(recent_id, None)
 
             # Weighted random selection.
-            i = random.randint(1, sum(songs.values()))
-            for song_id, weight in songs.items():
-                i -= weight
-                if i <= 0:
+            target = random.SystemRandom().randint(1, sum(songs.values()))
+            selected_song_id: int | None = None
+            for candidate_song_id, weight in songs.items():
+                target -= weight
+                if target <= 0:
+                    selected_song_id = candidate_song_id
                     break
 
+            if selected_song_id is None:
+                return None
+
             try:
-                song: Song = await self.manager.get(Song, id=song_id)
-                return song
+                song: Song = await self.manager.get(Song, id=selected_song_id)
             except Song.DoesNotExist:
                 # Song was deleted from database in between the selection and here.
                 pass
+            else:
+                return song

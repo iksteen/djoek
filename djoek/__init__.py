@@ -1,12 +1,12 @@
 import http.cookies
 import logging
-import os
 import re
+from pathlib import Path
 from typing import no_type_check
 
 from starlette.staticfiles import StaticFiles
 
-import djoek.settings as settings
+from djoek import settings
 from djoek.api import app
 from djoek.models import setup_manager, shutdown_manager
 from djoek.player import setup_player, shutdown_player
@@ -16,11 +16,14 @@ logger = logging.getLogger(__name__)
 
 @no_type_check
 def fix_cookies() -> None:
+    cookies_module = vars(http.cookies)
+    legal_chars = cookies_module["_LegalChars"]
     for c in "@{}":
-        if c not in http.cookies._LegalChars:
-            http.cookies._LegalChars += c
-            http.cookies._is_legal_key = re.compile(
-                "[%s]+" % re.escape(http.cookies._LegalChars)
+        if c not in legal_chars:
+            legal_chars += c
+            cookies_module["_LegalChars"] = legal_chars
+            cookies_module["_is_legal_key"] = re.compile(
+                f"[{re.escape(legal_chars)}]+"
             ).fullmatch
 
 
@@ -38,5 +41,5 @@ async def on_shutdown() -> None:
 
 
 if settings.SERVE_PLAYER:
-    player_path = os.path.join(os.path.split(__file__)[0], "..", "player")
+    player_path = Path(__file__).resolve().parent.parent / "player"
     app.mount("/player", StaticFiles(directory=player_path), name="player")

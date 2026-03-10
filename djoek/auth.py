@@ -1,7 +1,8 @@
 import asyncio
 import json
+from collections.abc import Awaitable, Mapping, MutableMapping
 from math import inf
-from typing import Any, Awaitable, MutableMapping, Optional
+from typing import Annotated, Any
 
 import httpx
 import jose.jws
@@ -14,16 +15,64 @@ from peewee_async import Manager
 from starlette.datastructures import URL
 from starlette.status import HTTP_403_FORBIDDEN
 
-import djoek.settings as settings
+from djoek import settings
 from djoek.models import User, get_manager
 
+AUTHORIZATION_PARTS = 2
 
-class AuthenticationFailed(Exception):
-    pass
+
+class AuthenticationError(Exception):
+    @classmethod
+    def unsupported_token(cls) -> "AuthenticationError":
+        return cls("unsupported token")
+
+    @classmethod
+    def key_not_found(cls) -> "AuthenticationError":
+        return cls("key not found")
+
+    @classmethod
+    def invalid_token_or_signature(cls) -> "AuthenticationError":
+        return cls("invalid token or signature")
+
+    @classmethod
+    def invalid_client(cls) -> "AuthenticationError":
+        return cls("invalid client")
+
+    @classmethod
+    def m2m_not_configured(cls) -> "AuthenticationError":
+        return cls("m2m authentication not configured")
+
+    @classmethod
+    def missing_sub(cls) -> "AuthenticationError":
+        return cls("missing sub")
+
+    @classmethod
+    def missing_userinfo(cls) -> "AuthenticationError":
+        return cls("missing userinfo")
+
+    @classmethod
+    def userinfo_sub_mismatch(cls) -> "AuthenticationError":
+        return cls("userinfo sub mismatch")
+
+    @classmethod
+    def no_auth_provided(cls) -> "AuthenticationError":
+        return cls("no authentication provided")
+
+    @classmethod
+    def invalid_auth_header(cls) -> "AuthenticationError":
+        return cls("invalid authorization header")
+
+    @classmethod
+    def invalid_token(cls) -> "AuthenticationError":
+        return cls("invalid token")
+
+    @classmethod
+    def unsupported_issuer(cls) -> "AuthenticationError":
+        return cls("unsupported issuer")
 
 
 class Authenticator:
-    _keyset_future: Optional[Awaitable[dict[str, Any]]]
+    _keyset_future: Awaitable[dict[str, Any]] | None
     _userinfo_cache: MutableMapping[str, Awaitable[dict[str, Any]]]
 
     def __init__(self) -> None:
@@ -85,26 +134,15 @@ class Authenticator:
         f_userinfo.set_result(userinfo)
         return userinfo
 
-    async def verify(self, auth_header: Optional[str]) -> dict[str, Any]:
-        if auth_header is None:
-            raise AuthenticationFailed("no authentication provided")
-
-        parts = auth_header.split()
-        if len(parts) != 2 or parts[0] != "Bearer":
-            raise AuthenticationFailed("invalid authorization header")
-
-        token = parts[1]
-        try:
-            token_header = jose.jws.get_unverified_header(token)
-        except jose.JWSError:
-            raise AuthenticationFailed("invalid token")
-
+    async def _verify_auth0_token(
+        self, token: str, token_header: Mapping[str, Any]
+    ) -> dict[str, Any]:
         if (
             token_header.get("typ") != "JWT"
             or token_header.get("alg") != "RS256"
             or "kid" not in token_header
         ):
-            raise AuthenticationFailed("unsupported token")
+            raise AuthenticationError.unsupported_token()
 
         key_id = token_header["kid"]
 
@@ -114,19 +152,92 @@ class Authenticator:
             keyset = await self.get_keys(force=True)
             key = keyset.get(key_id)
             if key is None:
-                raise AuthenticationFailed("key not found")
+                raise AuthenticationError.key_not_found()
 
         try:
             decoded_token: dict[str, Any] = jose.jwt.decode(
-                token, key, audience=settings.AUTH0_AUDIENCE
+                token,
+                key,
+                algorithms=["RS256"],
+                audience=settings.AUTH0_AUDIENCE,
+                issuer=settings.AUTH0_ISSUER,
             )
-        except (jose.JWTError, ValueError):
-            raise AuthenticationFailed("invalid token or signature")
+        except (jose.JWTError, ValueError) as err:
+            raise AuthenticationError.invalid_token_or_signature() from err
 
         if decoded_token.get("azp") not in settings.AUTH0_PARTIES:
-            raise AuthenticationFailed("invalid client")
+            raise AuthenticationError.invalid_client()
 
+        decoded_token["_auth_scheme"] = "auth0"
         return decoded_token
+
+    def _verify_m2m_token(
+        self, token: str, token_header: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        if token_header.get("alg") != "HS256":
+            raise AuthenticationError.unsupported_token()
+        if not settings.M2M_SHARED_SECRET:
+            raise AuthenticationError.m2m_not_configured()
+
+        decode_kwargs: dict[str, Any] = {
+            "algorithms": ["HS256"],
+            "audience": settings.M2M_AUDIENCE,
+        }
+
+        try:
+            decoded_token: dict[str, Any] = jose.jwt.decode(
+                token,
+                settings.M2M_SHARED_SECRET,
+                issuer=settings.M2M_ISSUER,
+                **decode_kwargs,
+            )
+        except (jose.JWTError, ValueError) as err:
+            raise AuthenticationError.invalid_token_or_signature() from err
+
+        sub = decoded_token.get("sub")
+        userinfo = decoded_token.get("userinfo")
+        if not isinstance(sub, str) or not sub:
+            raise AuthenticationError.missing_sub()
+        if not isinstance(userinfo, Mapping):
+            raise AuthenticationError.missing_userinfo()
+
+        normalized_userinfo = dict(userinfo)
+        token_userinfo_sub = normalized_userinfo.get("sub")
+        if token_userinfo_sub is not None and token_userinfo_sub != sub:
+            raise AuthenticationError.userinfo_sub_mismatch()
+        normalized_userinfo["sub"] = sub
+
+        decoded_token = dict(decoded_token)
+        decoded_token["userinfo"] = normalized_userinfo
+        decoded_token["_auth_scheme"] = "m2m"
+        return decoded_token
+
+    async def verify(self, auth_header: str | None) -> dict[str, Any]:
+        if auth_header is None:
+            raise AuthenticationError.no_auth_provided()
+
+        parts = auth_header.split()
+        if len(parts) != AUTHORIZATION_PARTS or parts[0] != "Bearer":
+            raise AuthenticationError.invalid_auth_header()
+
+        token = parts[1]
+        try:
+            token_header = jose.jws.get_unverified_header(token)
+        except jose.JWSError as err:
+            raise AuthenticationError.invalid_token() from err
+
+        try:
+            token_claims = jose.jwt.get_unverified_claims(token)
+        except jose.JWTError as err:
+            raise AuthenticationError.invalid_token() from err
+
+        issuer = token_claims.get("iss")
+        if issuer == settings.M2M_ISSUER:
+            return self._verify_m2m_token(token, token_header)
+        if issuer == settings.AUTH0_ISSUER:
+            return await self._verify_auth0_token(token, token_header)
+
+        raise AuthenticationError.unsupported_issuer()
 
 
 authenticator = Authenticator()
@@ -144,38 +255,54 @@ oauth2_scheme = OAuth2(
     auto_error=False,
 )
 
+AuthHeaderDep = Annotated[str | None, Depends(oauth2_scheme)]
+ManagerDep = Annotated[Manager, Depends(get_manager)]
 
-async def is_authenticated(auth_header: Optional[str] = Depends(oauth2_scheme)) -> bool:
+
+async def is_authenticated(auth_header: AuthHeaderDep) -> bool:
     try:
         await authenticator.verify(auth_header)
-        return True
-    except AuthenticationFailed:
+    except AuthenticationError:
         return False
+    else:
+        return True
 
 
-async def require_auth(
-    auth_header: Optional[str] = Depends(oauth2_scheme),
-) -> dict[str, Any]:
+async def require_auth(auth_header: AuthHeaderDep) -> dict[str, Any]:
     try:
         return await authenticator.verify(auth_header)
-    except AuthenticationFailed as e:
-        raise HTTPException(HTTP_403_FORBIDDEN, detail=str(e))
+    except AuthenticationError as err:
+        raise HTTPException(HTTP_403_FORBIDDEN, detail=str(err)) from err
+
+
+AuthTokenDep = Annotated[dict[str, Any], Depends(require_auth)]
 
 
 async def require_userinfo(
-    auth_header: str = Depends(oauth2_scheme),
-    token: dict[str, Any] = Depends(require_auth),
+    auth_header: AuthHeaderDep,
+    token: AuthTokenDep,
 ) -> dict[str, Any]:
+    if token.get("_auth_scheme") == "m2m":
+        userinfo = token.get("userinfo")
+        if isinstance(userinfo, dict):
+            return userinfo
+        raise HTTPException(HTTP_403_FORBIDDEN, detail="missing userinfo")
+
+    if auth_header is None:
+        raise HTTPException(
+            HTTP_403_FORBIDDEN, detail=str(AuthenticationError.no_auth_provided())
+        )
+
     try:
         return await authenticator.get_userinfo(auth_header, token["sub"])
-    except Exception as e:
-        raise HTTPException(HTTP_403_FORBIDDEN, detail=str(e))
+    except Exception as err:
+        raise HTTPException(HTTP_403_FORBIDDEN, detail=str(err)) from err
 
 
-async def require_user_id(
-    manager: Manager = Depends(get_manager),
-    userinfo: dict[str, Any] = Depends(require_userinfo),
-) -> int:
+UserInfoDep = Annotated[dict[str, Any], Depends(require_userinfo)]
+
+
+async def require_user_id(manager: ManagerDep, userinfo: UserInfoDep) -> int:
     user_id: int = await manager.execute(
         User.insert(sub=userinfo["sub"], profile=userinfo).on_conflict(
             conflict_target=[User.sub], update={User.profile: userinfo}
@@ -184,8 +311,9 @@ async def require_user_id(
     return user_id
 
 
-async def require_user(
-    user_id: int = Depends(require_user_id), manager: Manager = Depends(get_manager)
-) -> User:
+UserIdDep = Annotated[int, Depends(require_user_id)]
+
+
+async def require_user(user_id: UserIdDep, manager: ManagerDep) -> User:
     user: User = await manager.get(User, id=user_id)
     return user

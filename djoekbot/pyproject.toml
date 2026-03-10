@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "djoekbot"
+version = "0.1.0"
+description = "IRC bot for controlling djoek"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.1,<0.29.0",
+    "python-dotenv>=1.0.0,<2.0.0",
+    "python-jose>=3.4.0,<4.0.0",
+    "pyrcb2>=0.6.2,<0.7.0",
+]
+
+[project.scripts]
+djoekbot = "djoekbot.__main__:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

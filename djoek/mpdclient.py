@@ -2,8 +2,9 @@ import asyncio
 import logging
 import re
 from functools import partial
+from re import Match
 from types import TracebackType
-from typing import Literal, Match, Optional, Self, Type
+from typing import Literal, Self
 
 from multidict import MultiDict
 
@@ -24,11 +25,16 @@ class MPDCommandError(Exception):
         self.description = description
 
     def __str__(self) -> str:
+        """Return the MPD error description."""
         return self.description
 
 
+class MPDConnectionLostError(Exception):
+    """Internal signal that the MPD connection needs to be re-established."""
+
+
 class MPDClient:
-    task: Optional[asyncio.Task[None]]
+    task: asyncio.Task[None] | None
 
     def __init__(self, host: str = "localhost", port: int = 6600) -> None:
         self.host = host
@@ -41,106 +47,129 @@ class MPDClient:
 
     def start(self) -> None:
         if self.task is not None:
-            raise RuntimeError(f"{self} has already started")
+            msg = f"{self} has already started"
+            raise RuntimeError(msg)
 
         loop = asyncio.get_event_loop()
         self.task = loop.create_task(self._run())
         self.task.add_done_callback(partial(run_done_callback, self))
 
-    async def _run(self) -> None:
-        reader: Optional[asyncio.StreamReader] = None
-        writer: Optional[asyncio.StreamWriter] = None
+    async def _reset_connection(
+        self,
+        writer: asyncio.StreamWriter | None,
+        message: str = "Lost connection to mpd, reconnecting.",
+    ) -> None:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        logger.warning(message)
 
-        async def reset_connection(
-            message: str = "Lost connection to mpd, reconnecting.",
-        ) -> None:
-            nonlocal reader
-            nonlocal writer
-            if writer is not None:
-                writer.close()
-                await writer.wait_closed()
-            reader, writer = None, None
-            logger.warning(message)
+    async def _read_response_line(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        *,
+        is_idle_command: bool,
+    ) -> bytes:
+        if is_idle_command:
+            t_event = asyncio.create_task(self.command_event.wait())
+            t_readline = asyncio.create_task(reader.readline())
+            tasks: set[asyncio.Task[Literal[True]] | asyncio.Task[bytes]] = {
+                t_event,
+                t_readline,
+            }
+            done, pending = await asyncio.wait(
+                tasks,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+
+            if t_event in pending:
+                t_event.cancel()
+
+            if t_readline not in done:
+                logger.debug("> noidle")
+                writer.write(b"noidle\n")
+                await writer.drain()
+
+            return await t_readline
+
+        try:
+            return await asyncio.wait_for(reader.readline(), MPD_COMMAND_TIMEOUT)
+        except TimeoutError as err:
+            msg = "mpd did not respond in time, reconnecting."
+            await self._reset_connection(writer, msg)
+            raise MPDConnectionLostError from err
+
+    async def _run_command(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        *,
+        command: str,
+        command_raw: bytes,
+    ) -> tuple[MultiDict[str | bytes], Match[str]]:
+        logger.debug("> %s", command)
+        writer.write(command_raw)
+        await writer.drain()
+
+        is_idle_command = command.startswith("idle ")
+        response: MultiDict[str | bytes] = MultiDict()
+
+        while True:
+            line_raw = await self._read_response_line(
+                reader,
+                writer,
+                is_idle_command=is_idle_command,
+            )
+
+            if not line_raw:
+                await self._reset_connection(writer)
+                raise MPDConnectionLostError
+
+            line = line_raw.decode("utf-8").rstrip("\n")
+            logger.debug("< %s", line)
+
+            match = SERVER_RESPONSE.fullmatch(line)
+            if match:
+                return response, match
+
+            key, value = line.split(": ", 1)
+            if key == "binary":
+                data_length = int(value)
+                data = await reader.read(data_length) if data_length > 0 else b""
+                if data_length > 0 and not data:
+                    await self._reset_connection(writer)
+                    raise MPDConnectionLostError
+                response.add(key, data)
+            else:
+                response.add(key, value)
+
+    async def _run(self) -> None:
+        reader: asyncio.StreamReader | None = None
+        writer: asyncio.StreamWriter | None = None
 
         try:
             while True:
                 command, f = await self.command_queue.get()
-                command_raw = f"{command}\n".encode("utf-8")
+                command_raw = f"{command}\n".encode()
                 self.command_event.clear()
 
                 while True:
                     if reader is None or writer is None:
                         reader, writer = await self._connect()
 
-                    logger.debug("> %s", command)
-                    writer.write(command_raw)
-                    await writer.drain()
+                    if reader is None or writer is None:
+                        continue
 
-                    is_idle_command = command.startswith("idle ")
-                    response: MultiDict[str | bytes] = MultiDict()
-                    match: Optional[Match[str]] = None
-
-                    while True:
-                        if is_idle_command:
-                            t_event = asyncio.create_task(self.command_event.wait())
-                            t_readline = asyncio.create_task(reader.readline())
-                            tasks: set[
-                                asyncio.Task[Literal[True]] | asyncio.Task[bytes]
-                            ] = {
-                                t_event,
-                                t_readline,
-                            }
-                            done, pending = await asyncio.wait(
-                                tasks,
-                                return_when=asyncio.FIRST_COMPLETED,
-                            )
-
-                            if t_event in pending:
-                                t_event.cancel()
-
-                            if t_readline not in done:
-                                logger.debug("> noidle")
-                                writer.write(b"noidle\n")
-                                await writer.drain()
-
-                            line_raw = await t_readline
-                        else:
-                            try:
-                                line_raw = await asyncio.wait_for(
-                                    reader.readline(), MPD_COMMAND_TIMEOUT
-                                )
-                            except asyncio.TimeoutError:
-                                await reset_connection(
-                                    "mpd did not respond in time, reconnecting."
-                                )
-                                break
-
-                        if not line_raw:
-                            await reset_connection()
-                            break
-
-                        line = line_raw.decode("utf-8").rstrip("\n")
-                        logger.debug("< %s", line)
-
-                        match = SERVER_RESPONSE.fullmatch(line)
-                        if match:
-                            break
-
-                        key, value = line.split(": ", 1)
-                        if key == "binary":
-                            data_length = int(value)
-                            if data_length > 0:
-                                data = await reader.read(data_length)
-                                if not data:
-                                    await reset_connection()
-                                    break
-                            else:
-                                data = b""
-                            response.add(key, data)
-                        else:
-                            response.add(key, value)
-
-                    if match is None:
+                    try:
+                        response, match = await self._run_command(
+                            reader,
+                            writer,
+                            command=command,
+                            command_raw=command_raw,
+                        )
+                    except MPDConnectionLostError:
+                        reader, writer = None, None
                         continue
 
                     if match.group(1) == "OK":
@@ -161,9 +190,7 @@ class MPDClient:
                 await writer.wait_closed()
 
     async def _connect(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """
-        Do not call this yourself. Use `.start()` instead.
-        """
+        """Do not call this yourself. Use `.start()` instead."""
         timeout = 0
         while True:
             if timeout:
@@ -204,15 +231,17 @@ class MPDClient:
         return await f
 
     async def __aenter__(self) -> Self:
+        """Start the client when entering the async context manager."""
         self.start()
         return self
 
     async def __aexit__(
         self,
-        exc_type: Optional[Type[BaseException]],
-        exc_value: Optional[BaseException],
-        traceback: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
     ) -> None:
+        """Cancel the client task when leaving the async context manager."""
         if self.task is not None and not self.task.done():
             self.task.cancel()
 

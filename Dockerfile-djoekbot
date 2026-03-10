@@ -1,0 +1,11 @@
+FROM python:3.14-slim
+RUN pip install poetry
+RUN useradd -ms /bin/bash app
+RUN mkdir /app && chown app:app /app
+WORKDIR /app
+USER app
+COPY djoekbot/README.md djoekbot/poetry.lock djoekbot/pyproject.toml /app/
+RUN mkdir -p /app/src/djoekbot && touch /app/src/djoekbot/__init__.py
+RUN poetry install
+COPY djoekbot/src/djoekbot /app/src/djoekbot/
+CMD poetry run djoekbot

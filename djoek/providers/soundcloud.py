@@ -5,7 +5,7 @@ from typing import Any, cast
 import aiofiles
 import httpx
 
-import djoek.settings as settings
+from djoek import settings
 from djoek.models import Song
 from djoek.providers import Provider
 from djoek.schemas import ItemSchema, MetadataSchema
@@ -19,8 +19,7 @@ def get_title(item: dict[str, Any]) -> str:
     user = (item.get("user") or {}).get("username")
     if user:
         return f"{user} - {title}"
-    else:
-        return title
+    return title
 
 
 class SoundcloudProvider(Provider):
@@ -32,7 +31,7 @@ class SoundcloudProvider(Provider):
                 "https://api-v2.soundcloud.com/tracks",
                 params={"ids": content_id, "client_id": settings.SOUNDCLOUD_CLIENT_ID},
             )
-        return cast(dict[str, Any], r.json()[0])
+        return cast("dict[str, Any]", r.json()[0])
 
     async def get_metadata(self, content_id: str) -> MetadataSchema:
         metadata = await self.get_track_info(content_id)
@@ -41,9 +40,10 @@ class SoundcloudProvider(Provider):
             tags=metadata["tag_list"].split(),
             extension=".mp3",
             preview_url=metadata["permalink_url"],
+            duration=None,
         )
 
-    async def download(self, content_id: str, song: Song) -> None:
+    async def download(self, _content_id: str, song: Song) -> None:
         p = await asyncio.create_subprocess_exec(
             "yt-dlp",
             "-f",

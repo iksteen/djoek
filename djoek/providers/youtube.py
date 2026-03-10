@@ -1,12 +1,12 @@
 import asyncio
 import html
 import re
-from typing import Optional
 
 import httpx
 import isodate
+from starlette.status import HTTP_403_FORBIDDEN
 
-import djoek.settings as settings
+from djoek import settings
 from djoek.models import Song
 from djoek.providers import Provider
 from djoek.schemas import ItemSchema, MetadataSchema
@@ -30,8 +30,8 @@ class YouTubeProvider(Provider):
                     "key": settings.GOOGLE_API_KEY,
                 },
             )
-            duration: Optional[float]
-            if r.status_code == 403:
+            duration: float | None
+            if r.status_code == HTTP_403_FORBIDDEN:
                 # Fall back to oEmbed. Lacks tags, still better than failing.
                 r = await client.get(
                     "https://noembed.com/embed",

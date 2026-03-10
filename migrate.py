@@ -1,12 +1,13 @@
 import asyncio
-import os
+from pathlib import Path
+from typing import Any, cast
 
-import mutagen
 import peewee
+from mutagen._file import File, FileType
 from psycopg2.errors import UndefinedColumn, UndefinedTable
 from psycopg2.extensions import parse_dsn
 
-import djoek.settings as settings
+from djoek import settings
 from djoek.models import Song, User, database
 from djoek.mpdclient import MPDClient
 
@@ -21,13 +22,13 @@ def migrate_extension() -> None:
     )
 
     for song in Song.select(Song.id, Song.external_id, Song.extension):
-        old_path = os.path.join(settings.MUSIC_DIR, f"{song.id}{song.extension}")
-        new_path = os.path.join(settings.MUSIC_DIR, song.filename)
-        if os.path.exists(old_path):
-            if not os.path.exists(new_path):
-                os.rename(old_path, new_path)
+        old_path = Path(settings.MUSIC_DIR) / f"{song.id}{song.extension}"
+        new_path = Path(settings.MUSIC_DIR) / song.filename
+        if old_path.exists():
+            if not new_path.exists():
+                old_path.rename(new_path)
             else:
-                os.unlink(old_path)
+                old_path.unlink()
 
     async def update() -> None:
         async with MPDClient(settings.MPD_HOST) as client:
@@ -48,16 +49,26 @@ def migrate_preview_url() -> None:
 
 
 def migrate_duration() -> None:
+    def require_file_info(file: FileType | None, path: Path) -> FileType:
+        if file is None:
+            msg = f"Unsupported media file: {path}"
+            raise ValueError(msg)
+        if file.info is None:
+            msg = f"Missing media info: {path}"
+            raise ValueError(msg)
+        return file
+
     database.execute_sql(
         """
         ALTER TABLE song ADD COLUMN duration NUMERIC(10, 5)
         """
     )
     for song in Song.select(Song.id, Song.external_id, Song.extension):
-        path = os.path.join(settings.MUSIC_DIR, song.filename)
+        path = Path(settings.MUSIC_DIR) / song.filename
         try:
-            m = mutagen.File(path)
-            song.duration = m.info.length
+            m = require_file_info(File(path), path)
+            info = cast("Any", m.info)
+            song.duration = info.length
             song.save(only={"duration"})
         except Exception as e:
             print(f"Skipping {song.title} ({e})")
@@ -70,8 +81,7 @@ def table_exists(table_name: str) -> bool:
         if isinstance(e.orig, UndefinedTable):
             database.rollback()
             return False
-        else:
-            raise
+        raise
     return True
 
 
@@ -82,8 +92,7 @@ def column_exists(column_name: str) -> bool:
         if isinstance(e.orig, UndefinedColumn):
             database.rollback()
             return False
-        else:
-            raise
+        raise
     return True
 
 

@@ -1,6 +1,6 @@
 from base64 import urlsafe_b64encode
 from pathlib import Path
-from typing import Optional, cast
+from typing import cast
 
 from fastapi import FastAPI
 from peewee import (
@@ -78,18 +78,17 @@ class Song(Model):
 
     @property
     def provider(self) -> str:
-        return cast(str, self.external_id.split(":", 1)[0])
+        return cast("str", self.external_id.split(":", 1)[0])
 
     @property
     def content_id(self) -> str:
-        return cast(str, self.external_id.split(":", 1)[1])
+        return cast("str", self.external_id.split(":", 1)[1])
 
     @property
-    def username(self) -> Optional[str]:
+    def username(self) -> str | None:
         if self.user is not None:
             return settings.USER_FORMAT.format(user=self.user)
-        else:
-            return None
+        return None
 
     @property
     def rating(self) -> int:

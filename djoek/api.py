@@ -3,12 +3,12 @@ import logging
 import re
 from enum import Enum
 from pathlib import Path
-from typing import cast
+from typing import Annotated, cast
 
 import aiofiles
 import aiofiles.os
-import mutagen
 from fastapi import Depends, FastAPI, HTTPException
+from mutagen._file import File, FileType
 from peewee import JOIN, DatabaseError, IntegrityError, fn
 from peewee_async import Manager
 from starlette.responses import Response
@@ -39,17 +39,20 @@ app.state.votes = {}
 logger = logging.getLogger(__name__)
 WORD_RE = re.compile(r"\w+", re.UNICODE)
 
+PlayerDep = Annotated[Player, Depends(get_player)]
+ManagerDep = Annotated[Manager, Depends(get_manager)]
+UserDep = Annotated[User, Depends(require_user)]
+UserIdDep = Annotated[int, Depends(require_user_id)]
+AuthenticatedDep = Annotated[bool, Depends(is_authenticated)]
+
 
 class VoteDirection(Enum):
     up = "up"
     down = "down"
 
 
-@app.get("/", response_model=StatusSchema)
-async def status(
-    player: Player = Depends(get_player),
-    is_authenticated: bool = Depends(is_authenticated),
-) -> StatusSchema:
+@app.get("/")
+async def status(player: PlayerDep, is_authenticated: AuthenticatedDep) -> StatusSchema:
     return StatusSchema(
         current_song=ItemSchema.from_song(
             player.current_song, is_authenticated=is_authenticated
@@ -60,10 +63,8 @@ async def status(
     )
 
 
-@app.get(
-    "/playlist/", response_model=list[ItemSchema], dependencies=[Depends(require_auth)]
-)
-async def playlist_list(player: Player = Depends(get_player)) -> list[ItemSchema]:
+@app.get("/playlist/", dependencies=[Depends(require_auth)])
+async def playlist_list(player: PlayerDep) -> list[ItemSchema]:
     return [ItemSchema.from_song(song, is_authenticated=True) for song in player.queue]
 
 
@@ -83,7 +84,8 @@ async def download(
     provider: Provider,
     content_id: str,
     song: Song,
-    do_update: bool = True,
+    *,
+    update_db: bool = True,
 ) -> None:
     try:
         await aiofiles.os.stat(song.path)
@@ -99,7 +101,13 @@ async def download(
     await process.communicate()
 
     def process_metadata(song_path: Path, title: str) -> float:
-        m = mutagen.File(song_path, easy=True)
+        m: FileType | None = File(song_path, easy=True)
+        if m is None:
+            msg = f"Unsupported media file: {song_path}"
+            raise ValueError(msg)
+        if m.info is None:
+            msg = f"Missing media info: {song_path}"
+            raise ValueError(msg)
         m["title"] = title
         m.save()
         return float(m.info.length)
@@ -109,18 +117,18 @@ async def download(
         song.duration = await loop.run_in_executor(
             None, process_metadata, song.path, song.title
         )
-        if do_update:
+        if update_db:
             await manager.update(song, only=["duration"])
     except Exception:
         logger.exception("Failed to determine song length")
 
 
-@app.post("/library/", response_model=str)
+@app.post("/library/")
 async def playlist_add(
     task: LibraryAddSchema,
-    manager: Manager = Depends(get_manager),
-    player: Player = Depends(get_player),
-    user: User = Depends(require_user),
+    manager: ManagerDep,
+    player: PlayerDep,
+    user: UserDep,
 ) -> str:
     provider_key, content_id = task.external_id.split(":", 1)
     provider = PROVIDERS[provider_key]
@@ -131,8 +139,14 @@ async def playlist_add(
 
     for keyword in metadata.title.split():
         keywords.append(keyword)
-        keyword = "".join(WORD_RE.findall(keyword))
-        keywords.extend([ngram for ngram in edge_ngrams(keyword) if ngram != keyword])
+        normalized_keyword = "".join(WORD_RE.findall(keyword))
+        keywords.extend(
+            [
+                ngram
+                for ngram in edge_ngrams(normalized_keyword)
+                if ngram != normalized_keyword
+            ]
+        )
 
     for tag in metadata.tags:
         keywords.extend(edge_ngrams(tag))
@@ -163,29 +177,29 @@ async def playlist_add(
             )
             song.title = metadata.title
             song.search_field = search_value
-            await download(manager, provider, content_id, song, False)
+            await download(
+                manager,
+                provider,
+                content_id,
+                song,
+                update_db=False,
+            )
             await manager.update(song, only=["title", "search_field", "duration"])
 
         try:
             await asyncio.wait_for(wait_for_song(song), timeout=5.0)
-        except asyncio.TimeoutError:
+        except TimeoutError as err:
             logger.warning("Timed out waiting for %s", song.filename)
-            raise HTTPException(status_code=500, detail="Song did not appear")
+            raise HTTPException(status_code=500, detail="Song did not appear") from err
 
     if task.enqueue:
         await player.enqueue(song)
 
-    return cast(str, song.title)
+    return cast("str", song.title)
 
 
-@app.post(
-    "/search/",
-    response_model=list[ItemSchema],
-    dependencies=[Depends(require_auth)],
-)
-async def search(
-    query: SearchRequestSchema, manager: Manager = Depends(get_manager)
-) -> list[ItemSchema]:
+@app.post("/search/", dependencies=[Depends(require_auth)])
+async def search(query: SearchRequestSchema, manager: ManagerDep) -> list[ItemSchema]:
     if query.provider == "local":
         songs = await manager.execute(
             Song.select(Song, User)
@@ -194,43 +208,32 @@ async def search(
         )
         return [ItemSchema.from_song(song, is_authenticated=True) for song in songs]
 
+    if query.provider == "external_id":
+        songs = await manager.execute(
+            Song.select(Song, User)
+            .join(User, JOIN.LEFT_OUTER)
+            .where(Song.external_id == query.q)
+        )
+        return [ItemSchema.from_song(song, is_authenticated=True) for song in songs]
+
     provider = PROVIDERS[query.provider]
     return await provider.search(query.q)
 
 
-@app.post(
-    "/current/vote/{direction}",
-    status_code=HTTP_204_NO_CONTENT,
-    response_class=Response,
-)
-async def vote_up(
-    direction: VoteDirection,
-    user_id: int = Depends(require_user_id),
-    player: Player = Depends(get_player),
-    manager: Manager = Depends(get_manager),
-) -> None:
-    if player.current_song_id is None or player.current_song is None:
-        return
-
-    if direction is VoteDirection.up:
-        field, counter_field = Song.upvotes, Song.downvotes
-    else:
-        field, counter_field = Song.downvotes, Song.upvotes
-
-    if player.current_song_id != app.state.vote_song_id:
-        app.state.vote_song_id = player.current_song_id
+def _reset_vote_state(song_id: int) -> None:
+    if song_id != app.state.vote_song_id:
+        app.state.vote_song_id = song_id
         app.state.voting = set()
         app.state.votes = {}
 
-    current_song = player.current_song
-    voting = app.state.voting
-    votes = app.state.votes
 
-    # From this point on, don't trust app state to prevent race conditions
-    # due to asynchronicity.
-
-    current_vote = votes.get(user_id)
-
+def _validate_vote_request(
+    *,
+    direction: VoteDirection,
+    current_song: Song,
+    current_vote: VoteDirection | None,
+    user_id: int,
+) -> None:
     if direction is VoteDirection.up and current_vote is not VoteDirection.down:
         if current_song.user_id is None:
             raise HTTPException(
@@ -244,6 +247,65 @@ async def vote_up(
                 detail="Can't upvote your own songs.",
             )
 
+
+async def _apply_vote_update(
+    manager: Manager,
+    *,
+    direction: VoteDirection,
+    current_song: Song,
+    current_vote: VoteDirection | None,
+) -> None:
+    field = Song.upvotes if direction is VoteDirection.up else Song.downvotes
+    counter_field = Song.downvotes if direction is VoteDirection.up else Song.upvotes
+    async with manager.atomic():
+        if current_vote is not None:
+            await manager.execute(
+                Song.update({counter_field: counter_field - 1}).where(
+                    Song.id == current_song.id
+                )
+            )
+            return
+
+        await manager.execute(
+            Song.update({field: field + 1}).where(Song.id == current_song.id)
+        )
+
+
+@app.post(
+    "/current/vote/{direction}",
+    status_code=HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def vote_up(
+    direction: VoteDirection,
+    user_id: UserIdDep,
+    player: PlayerDep,
+    manager: ManagerDep,
+) -> None:
+    if player.current_song_id is None or player.current_song is None:
+        return
+
+    field = Song.upvotes if direction is VoteDirection.up else Song.downvotes
+    counter_field = Song.downvotes if direction is VoteDirection.up else Song.upvotes
+
+    _reset_vote_state(player.current_song_id)
+
+    current_song = player.current_song
+    voting = app.state.voting
+    votes = app.state.votes
+
+    # From this point on, don't trust app state to prevent race conditions
+    # due to asynchronicity.
+
+    current_vote = votes.get(user_id)
+
+    _validate_vote_request(
+        direction=direction,
+        current_song=current_song,
+        current_vote=current_vote,
+        user_id=user_id,
+    )
+
     if current_vote is direction:
         return
 
@@ -256,17 +318,12 @@ async def vote_up(
     votes[user_id] = direction if current_vote is None else None
 
     try:
-        async with manager.atomic():
-            if current_vote is not None:
-                await manager.execute(
-                    Song.update({counter_field: counter_field - 1}).where(
-                        Song.id == current_song.id
-                    )
-                )
-            else:
-                await manager.execute(
-                    Song.update({field: field + 1}).where(Song.id == current_song.id)
-                )
+        await _apply_vote_update(
+            manager,
+            direction=direction,
+            current_song=current_song,
+            current_vote=current_vote,
+        )
     except DatabaseError:
         votes[user_id] = current_vote
         raise
@@ -287,9 +344,9 @@ async def vote_up(
 
 @app.post("/current/user", status_code=HTTP_204_NO_CONTENT, response_class=Response)
 async def claim(
-    user: User = Depends(require_user),
-    player: Player = Depends(get_player),
-    manager: Manager = Depends(get_manager),
+    user: UserDep,
+    player: PlayerDep,
+    manager: ManagerDep,
 ) -> None:
     current_song = player.current_song
     if current_song is not None and current_song.user_id is None:
