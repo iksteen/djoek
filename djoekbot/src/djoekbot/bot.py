@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .config import BotConfig
 
 LOGGER = logging.getLogger(__name__)
+API_TIMEOUT_SECONDS = 60.0
 
 YOUTUBE_ID_RE = re.compile(
     r"(?:youtu\.be/|youtube\.com/(?:watch\?.*?v=|shorts/|embed/))([A-Za-z0-9_-]{11})"
@@ -131,7 +132,7 @@ class DjoekBot(IRCBot):
             "q": f"youtube:{youtube_id}",
         }
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
             response = await client.post(
                 f"{self.config.djoek_url}/search/",
                 json=payload,
@@ -143,7 +144,7 @@ class DjoekBot(IRCBot):
         return bool(results)
 
     async def get_now_playing(self) -> str | None:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
             response = await client.get(f"{self.config.djoek_url}/")
 
         response.raise_for_status()
@@ -163,7 +164,7 @@ class DjoekBot(IRCBot):
             "enqueue": True,
         }
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
             response = await client.post(
                 f"{self.config.djoek_url}/library/",
                 json=payload,
