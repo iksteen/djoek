@@ -2,63 +2,37 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import ssl
-import time
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import httpx
-from jose import jwt
 from pyrcb2 import Event, IRCBot
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
     from pyrcb2 import Sender
     from pyrcb2.itypes import IStr
 
     from .config import BotConfig
 
-LOGGER = logging.getLogger(__name__)
-API_TIMEOUT_SECONDS = 60.0
-
-YOUTUBE_ID_RE = re.compile(
-    r"(?:youtu\.be/|youtube\.com/(?:watch\?.*?v=|shorts/|embed/))([A-Za-z0-9_-]{11})"
+from .api import DjoekApiClient
+from .commands import (
+    DjCommand,
+    InvalidYoutubeCommand,
+    NowPlayingCommand,
+    SearchCommand,
+    parse_command,
 )
-BARE_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
-
-@dataclass(frozen=True)
-class DjCommand:
-    raw_argument: str
-    youtube_id: str
-
-
-def is_now_playing_command(message: str) -> bool:
-    return message.strip() == "!np"
-
-
-def extract_dj_command(message: str) -> DjCommand | None:
-    if not message.startswith("!dj+ "):
-        return None
-
-    raw_argument = message[5:].strip()
-    if not raw_argument:
-        return None
-
-    match = YOUTUBE_ID_RE.search(raw_argument)
-    if match is not None:
-        return DjCommand(raw_argument=raw_argument, youtube_id=match.group(1))
-
-    if BARE_YOUTUBE_ID_RE.fullmatch(raw_argument):
-        return DjCommand(raw_argument=raw_argument, youtube_id=raw_argument)
-
-    return None
+LOGGER = logging.getLogger(__name__)
 
 
 class DjoekBot(IRCBot):
     def __init__(self, config: BotConfig) -> None:
         super().__init__()
         self.config = config
+        self.api = DjoekApiClient(config)
         self._pending_tasks: set[asyncio.Task[None]] = set()
 
     async def run_forever(self) -> None:
@@ -97,86 +71,12 @@ class DjoekBot(IRCBot):
         if self.config.nickserv_wait_seconds > 0:
             await asyncio.sleep(self.config.nickserv_wait_seconds)
 
-    def build_subject(self, nickname: str) -> str:
-        return f"irc|{self.config.host}|{nickname}"
-
-    def build_token(self, nickname: str) -> str:
-        now = int(time.time())
-        payload = {
-            "iss": self.config.djoek_issuer,
-            "sub": self.build_subject(nickname),
-            "aud": self.config.djoek_audience,
-            "iat": now,
-            "exp": now + 60,
-            "userinfo": {
-                "sub": self.build_subject(nickname),
-                "nickname": nickname,
-            },
-        }
-        return cast(
-            "str",
-            jwt.encode(
-                payload,
-                self.config.djoek_shared_secret,
-                algorithm="HS256",
-                headers={"typ": "JWT"},
-            ),
-        )
-
-    def build_auth_headers(self, nickname: str) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.build_token(nickname)}"}
-
-    async def is_in_library(self, nickname: str, youtube_id: str) -> bool:
-        payload = {
-            "provider": "external_id",
-            "q": f"youtube:{youtube_id}",
-        }
-
-        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{self.config.djoek_url}/search/",
-                json=payload,
-                headers=self.build_auth_headers(nickname),
-            )
-
-        response.raise_for_status()
-        results = response.json()
-        return bool(results)
-
-    async def get_now_playing(self) -> str | None:
-        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
-            response = await client.get(f"{self.config.djoek_url}/")
-
-        response.raise_for_status()
-        payload = response.json()
-        current_song = payload.get("current_song")
-        if not isinstance(current_song, dict):
-            return None
-
-        title = current_song.get("title")
-        if not isinstance(title, str) or not title:
-            return None
-        return title
-
-    async def enqueue_video(self, nickname: str, youtube_id: str) -> str:
-        payload = {
-            "external_id": f"youtube:{youtube_id}",
-            "enqueue": True,
-        }
-
-        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{self.config.djoek_url}/library/",
-                json=payload,
-                headers=self.build_auth_headers(nickname),
-            )
-
-        response.raise_for_status()
-        return str(response.json())
-
     def _track_task(self, task: asyncio.Task[None]) -> None:
         self._pending_tasks.add(task)
         task.add_done_callback(self._pending_tasks.discard)
+
+    def _start_task(self, coroutine: Coroutine[object, object, None]) -> None:
+        self._track_task(asyncio.create_task(coroutine))
 
     async def handle_enqueue_request(
         self,
@@ -185,13 +85,13 @@ class DjoekBot(IRCBot):
         youtube_id: str,
     ) -> None:
         try:
-            already_present = await self.is_in_library(nickname, youtube_id)
+            already_present = await self.api.is_in_library(nickname, youtube_id)
             if not already_present:
                 await self.privmsg(
                     channel,
                     f"I'll download YouTube ID {youtube_id} and enqueue it.",
                 )
-            title = await self.enqueue_video(nickname, youtube_id)
+            title = await self.api.enqueue_video(nickname, youtube_id)
         except httpx.HTTPStatusError as exc:
             LOGGER.warning(
                 "Failed to enqueue YouTube ID %s for %s: %s %s",
@@ -220,6 +120,112 @@ class DjoekBot(IRCBot):
                 f"Enqueued {title} ({youtube_id}).",
             )
 
+    async def handle_local_search_request(
+        self,
+        channel: str,
+        nickname: str,
+        query: str,
+    ) -> None:
+        try:
+            match = await self.api.search_local(nickname, query)
+            if match is None:
+                await self.privmsg(channel, f'No local match found for "{query}".')
+                return
+
+            title = await self.api.enqueue_external_id(nickname, match.external_id)
+        except httpx.HTTPStatusError as exc:
+            LOGGER.warning(
+                "Failed to enqueue local match for %r from %s: %s %s",
+                query,
+                nickname,
+                exc.response.status_code,
+                exc.response.text,
+            )
+            await self.privmsg(
+                channel,
+                f'Failed to enqueue a local match for "{query}": {exc.response.status_code}.',
+            )
+        except Exception:
+            LOGGER.exception(
+                "Unexpected failure while enqueueing local match for %r from %s",
+                query,
+                nickname,
+            )
+            await self.privmsg(
+                channel,
+                f'Failed to enqueue a local match for "{query}".',
+            )
+        else:
+            await self.privmsg(
+                channel,
+                f"Enqueued {title} ({match.external_id}).",
+            )
+
+    async def handle_now_playing_command(self, channel: str) -> None:
+        try:
+            title = await self.api.get_now_playing()
+        except Exception:
+            LOGGER.exception("Failed to fetch now playing information")
+            await self.privmsg(
+                channel,
+                "Failed to determine what is currently playing.",
+            )
+            return
+
+        if title is None:
+            await self.privmsg(
+                channel,
+                f"Nothing is currently playing. Listen at {self.config.radio_url}",
+            )
+            return
+
+        await self.privmsg(
+            channel,
+            f"Now playing: {title}. Listen at {self.config.radio_url}",
+        )
+
+    def dispatch_dj_command(
+        self,
+        *,
+        channel: str,
+        nickname: str,
+        command: DjCommand,
+    ) -> None:
+        LOGGER.info(
+            "Received !dj+ from %s in %s: youtube_id=%s",
+            nickname,
+            channel,
+            command.youtube_id,
+        )
+        self._start_task(
+            self.handle_enqueue_request(
+                channel,
+                nickname,
+                command.youtube_id,
+            )
+        )
+
+    def dispatch_search_command(
+        self,
+        *,
+        channel: str,
+        nickname: str,
+        query: str,
+    ) -> None:
+        LOGGER.info(
+            'Received !search from %s in %s: query=%r',
+            nickname,
+            channel,
+            query,
+        )
+        self._start_task(
+            self.handle_local_search_request(
+                channel,
+                nickname,
+                query,
+            )
+        )
+
     @Event.privmsg
     async def on_message(
         self,
@@ -231,47 +237,31 @@ class DjoekBot(IRCBot):
         if channel != self.config.channel:
             return
 
-        if is_now_playing_command(str(message)):
-            try:
-                title = await self.get_now_playing()
-            except Exception:
-                LOGGER.exception("Failed to fetch now playing information")
-                await self.privmsg(
-                    channel,
-                    "Failed to determine what is currently playing.",
-                )
-            else:
-                if title is None:
-                    await self.privmsg(
-                        channel,
-                        f"Nothing is currently playing. Listen at {self.config.radio_url}",
-                    )
-                else:
-                    await self.privmsg(
-                        channel,
-                        f"Now playing: {title}. Listen at {self.config.radio_url}",
-                    )
-            return
+        message_text = str(message)
+        channel_name = str(channel)
+        nickname = str(sender)
+        command = parse_command(message_text)
 
-        command = extract_dj_command(str(message))
         if command is None:
             return
 
-        nickname = str(sender)
-
-        LOGGER.info(
-            "Received !dj+ from %s in %s: youtube_id=%s raw=%r",
-            nickname,
-            channel,
-            command.youtube_id,
-            command.raw_argument,
-        )
-        self._track_task(
-            asyncio.create_task(
-                self.handle_enqueue_request(
-                    channel,
-                    nickname,
-                    command.youtube_id,
+        match command:
+            case NowPlayingCommand():
+                await self.handle_now_playing_command(channel_name)
+            case InvalidYoutubeCommand():
+                await self.privmsg(
+                    channel_name,
+                    "Couldn't extract a YouTube ID from that. Use a YouTube URL or bare 11-character ID.",
                 )
-            )
-        )
+            case DjCommand():
+                self.dispatch_dj_command(
+                    channel=channel_name,
+                    nickname=nickname,
+                    command=command,
+                )
+            case SearchCommand(query=query):
+                self.dispatch_search_command(
+                    channel=channel_name,
+                    nickname=nickname,
+                    query=query,
+                )
