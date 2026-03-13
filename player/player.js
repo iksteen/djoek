@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', (event) => {
   const playText = 'Play!';
   const pauseText = 'Pause';
   const bufferText = 'Buffering...';
+  const defaultTitle = 'Djoek Radio';
 
   const player = document.getElementById('player');
   const control = document.getElementById('play');
@@ -58,12 +59,27 @@ document.addEventListener('DOMContentLoaded', (event) => {
     return (song ? song.title : '') || 'unknown';
   }
 
+  function setMediaMetadata(title) {
+    document.title = title ? `${title} - ${defaultTitle}` : defaultTitle;
+
+    if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') {
+      return;
+    }
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: title || defaultTitle,
+      artist: defaultTitle,
+    });
+  }
+
   function update() {
     fetch('/api/')
       .then((r) => r.json())
       .then((r) => {
-        currentSong.textContent = getTitle(r.current_song);
+        const title = getTitle(r.current_song);
+        currentSong.textContent = title;
         nextSong.textContent = getTitle(r.next_song);
+        setMediaMetadata(title);
       });
   }
   update();
