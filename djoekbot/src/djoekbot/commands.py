@@ -25,11 +25,28 @@ class InvalidYoutubeCommand:
 
 
 @dataclass(frozen=True)
+class YayCommand:
+    pass
+
+
+@dataclass(frozen=True)
+class BooCommand:
+    pass
+
+
+@dataclass(frozen=True)
 class SearchCommand:
     query: str
 
 
-BotCommand = NowPlayingCommand | DjCommand | InvalidYoutubeCommand | SearchCommand
+BotCommand = (
+    NowPlayingCommand
+    | DjCommand
+    | InvalidYoutubeCommand
+    | YayCommand
+    | BooCommand
+    | SearchCommand
+)
 
 
 def is_now_playing_command(message: str) -> bool:
@@ -38,6 +55,14 @@ def is_now_playing_command(message: str) -> bool:
 
 def is_dj_plus_command(message: str) -> bool:
     return message.startswith("!dj+ ") and bool(message[5:].strip())
+
+
+def is_yay_command(message: str) -> bool:
+    return message.strip() == "!yay"
+
+
+def is_boo_command(message: str) -> bool:
+    return message.strip() == "!boo"
 
 
 def extract_dj_command(message: str) -> DjCommand | None:
@@ -65,17 +90,22 @@ def extract_search_query(message: str) -> str | None:
 
 
 def parse_command(message: str) -> BotCommand | None:
-    if is_now_playing_command(message):
-        return NowPlayingCommand()
+    command: BotCommand | None = None
 
-    if is_dj_plus_command(message):
+    if is_now_playing_command(message):
+        command = NowPlayingCommand()
+    elif is_dj_plus_command(message):
         command = extract_dj_command(message)
         if command is not None:
             return command
-        return InvalidYoutubeCommand()
+        command = InvalidYoutubeCommand()
+    elif is_yay_command(message):
+        command = YayCommand()
+    elif is_boo_command(message):
+        command = BooCommand()
+    else:
+        query = extract_search_query(message)
+        if query is not None:
+            command = SearchCommand(query=query)
 
-    query = extract_search_query(message)
-    if query is not None:
-        return SearchCommand(query=query)
-
-    return None
+    return command

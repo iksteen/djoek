@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import httpx
 from pyrcb2 import Event, IRCBot
@@ -18,10 +18,12 @@ if TYPE_CHECKING:
 
 from .api import DjoekApiClient
 from .commands import (
+    BooCommand,
     DjCommand,
     InvalidYoutubeCommand,
     NowPlayingCommand,
     SearchCommand,
+    YayCommand,
     parse_command,
 )
 
@@ -185,6 +187,60 @@ class DjoekBot(IRCBot):
             f"Now playing: {title}. Listen at {self.config.radio_url}",
         )
 
+    async def handle_vote_command(
+        self,
+        channel: str,
+        nickname: str,
+        *,
+        direction: Literal["up", "down"],
+        label: str,
+    ) -> None:
+        try:
+            current_song = await self.api.vote_current_song(
+                nickname, direction=direction
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == httpx.codes.NOT_FOUND:
+                await self.privmsg(channel, "Nothing is currently playing.")
+                return
+            LOGGER.warning(
+                "Failed to register %s from %s in %s: %s %s",
+                label,
+                nickname,
+                channel,
+                exc.response.status_code,
+                exc.response.text,
+            )
+            detail = None
+            try:
+                payload = exc.response.json()
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict):
+                response_detail = payload.get("detail")
+                if isinstance(response_detail, str) and response_detail:
+                    detail = response_detail
+
+            await self.privmsg(
+                channel,
+                detail
+                or f"Failed to register your {label}: {exc.response.status_code}.",
+            )
+        except Exception:
+            LOGGER.exception(
+                "Unexpected failure while registering %s from %s in %s",
+                label,
+                nickname,
+                channel,
+            )
+            await self.privmsg(channel, f"Failed to register your {label}.")
+        else:
+            rating = (current_song.upvotes or 0) - (current_song.downvotes or 0)
+            await self.privmsg(
+                channel,
+                f"Rating for {current_song.title} is now {rating}!",
+            )
+
     def dispatch_dj_command(
         self,
         *,
@@ -328,6 +384,20 @@ class DjoekBot(IRCBot):
                     channel=channel_name,
                     nickname=nickname,
                     command=command,
+                )
+            case YayCommand():
+                await self.handle_vote_command(
+                    channel_name,
+                    nickname,
+                    direction="up",
+                    label="yay",
+                )
+            case BooCommand():
+                await self.handle_vote_command(
+                    channel_name,
+                    nickname,
+                    direction="down",
+                    label="boo",
                 )
             case SearchCommand(query=query):
                 self.dispatch_search_command(

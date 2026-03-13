@@ -12,7 +12,11 @@ from mutagen._file import File, FileType
 from peewee import JOIN, DatabaseError, IntegrityError, fn
 from peewee_async import Manager
 from starlette.responses import Response
-from starlette.status import HTTP_204_NO_CONTENT, HTTP_400_BAD_REQUEST
+from starlette.status import (
+    HTTP_204_NO_CONTENT,
+    HTTP_400_BAD_REQUEST,
+    HTTP_404_NOT_FOUND,
+)
 from starlette.websockets import WebSocket
 
 from djoek import settings
@@ -27,6 +31,7 @@ from djoek.schemas import (
     LibraryAddSchema,
     SearchRequestSchema,
     StatusSchema,
+    VoteResponseSchema,
 )
 from djoek.util import send_updates
 
@@ -273,17 +278,17 @@ async def _apply_vote_update(
 
 @app.post(
     "/current/vote/{direction}",
-    status_code=HTTP_204_NO_CONTENT,
-    response_class=Response,
 )
 async def vote_up(
     direction: VoteDirection,
     user_id: UserIdDep,
     player: PlayerDep,
     manager: ManagerDep,
-) -> None:
+) -> VoteResponseSchema:
     if player.current_song_id is None or player.current_song is None:
-        return
+        raise HTTPException(
+            status_code=HTTP_404_NOT_FOUND, detail="Nothing is playing right now."
+        )
 
     field = Song.upvotes if direction is VoteDirection.up else Song.downvotes
     counter_field = Song.downvotes if direction is VoteDirection.up else Song.upvotes
@@ -307,7 +312,8 @@ async def vote_up(
     )
 
     if current_vote is direction:
-        return
+        item = ItemSchema.from_song(current_song, is_authenticated=True)
+        return VoteResponseSchema(**item.model_dump(), changed=False)
 
     if user_id in voting:
         raise HTTPException(
@@ -340,6 +346,8 @@ async def vote_up(
         setattr(current_song, field.name, getattr(current_song, field.name) + 1)
 
     await send_updates(app.state.ws_clients)
+    item = ItemSchema.from_song(current_song, is_authenticated=True)
+    return VoteResponseSchema(**item.model_dump(), changed=True)
 
 
 @app.post("/current/user", status_code=HTTP_204_NO_CONTENT, response_class=Response)

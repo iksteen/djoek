@@ -38,6 +38,10 @@ class ItemSchema(BaseModel):
         return None
 
 
+class VoteResponseSchema(ItemSchema):
+    changed: bool
+
+
 class StatusSchema(BaseModel):
     current_song: ItemSchema | None
     next_song: ItemSchema | None

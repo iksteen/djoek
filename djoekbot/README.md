@@ -10,6 +10,7 @@ Current behavior:
 - joins a configured invite-only channel when invited
 - rejoins a configured channel after being kicked
 - parses `!dj+ <text containing a YouTube ID>`
+- parses `!yay` / `!boo` to vote on the current song
 - responds to `!np` with the current song and radio URL
 - calls djoek's `/library/` endpoint with an HS256 machine token
 - enqueues `youtube:<id>`

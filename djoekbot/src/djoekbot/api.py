@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import httpx
 from jose import jwt
+from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from .config import BotConfig
@@ -17,6 +18,13 @@ API_TIMEOUT_SECONDS = 60.0
 class SearchMatch:
     title: str
     external_id: str
+
+
+class CurrentSongVote(BaseModel):
+    title: str
+    upvotes: int | None
+    downvotes: int | None
+    changed: bool
 
 
 class DjoekApiClient:
@@ -131,3 +139,17 @@ class DjoekApiClient:
 
     async def enqueue_video(self, nickname: str, youtube_id: str) -> str:
         return await self.enqueue_external_id(nickname, f"youtube:{youtube_id}")
+
+    async def vote_current_song(
+        self,
+        nickname: str,
+        direction: Literal["up", "down"],
+    ) -> CurrentSongVote:
+        async with httpx.AsyncClient(timeout=API_TIMEOUT_SECONDS) as client:
+            response = await client.post(
+                f"{self.config.djoek_url}/current/vote/{direction}",
+                headers=self.build_auth_headers(nickname),
+            )
+
+        response.raise_for_status()
+        return CurrentSongVote.model_validate(response.json())
