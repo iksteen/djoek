@@ -37,7 +37,7 @@ def is_now_playing_command(message: str) -> bool:
 
 
 def is_dj_plus_command(message: str) -> bool:
-    return message.startswith("!dj+ ") and message[5:].strip()
+    return message.startswith("!dj+ ") and bool(message[5:].strip())
 
 
 def extract_dj_command(message: str) -> DjCommand | None:

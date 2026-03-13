@@ -7,6 +7,8 @@ Current behavior:
 - connects to a configured IRC server with or without SSL
 - optionally identifies to NickServ
 - joins one or more configured channels
+- joins a configured invite-only channel when invited
+- rejoins a configured channel after being kicked
 - parses `!dj+ <text containing a YouTube ID>`
 - responds to `!np` with the current song and radio URL
 - calls djoek's `/library/` endpoint with an HS256 machine token

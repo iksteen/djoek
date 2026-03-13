@@ -135,10 +135,14 @@ def parse_args() -> BotConfig:
     )
 
     args = parser.parse_args()
-    raw_channels = cast(list[str] | None, args.channels)
-    channels = _parse_channels(raw_channels) if raw_channels is not None else env_channels
+    raw_channels = cast("list[str] | None", args.channels)
+    channels = (
+        _parse_channels(raw_channels) if raw_channels is not None else env_channels
+    )
     if not channels:
-        parser.error("at least one channel must be provided via --channel or DJOEKBOT_CHANNELS")
+        parser.error(
+            "at least one channel must be provided via --channel or DJOEKBOT_CHANNELS"
+        )
     realname = args.realname or args.nickname
     username = args.username or args.nickname
 

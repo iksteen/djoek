@@ -214,7 +214,7 @@ class DjoekBot(IRCBot):
         query: str,
     ) -> None:
         LOGGER.info(
-            'Received !search from %s in %s: query=%r',
+            "Received !search from %s in %s: query=%r",
             nickname,
             channel,
             query,
@@ -226,6 +226,72 @@ class DjoekBot(IRCBot):
                 query,
             )
         )
+
+    @Event.command("INVITE")
+    async def on_invite(
+        self,
+        sender: Sender,
+        target: str,
+        channel: str,
+    ) -> None:
+        if target != self.nickname:
+            return
+
+        channel_name = str(channel)
+        if channel_name not in self.config.channels:
+            LOGGER.info(
+                "Ignoring invite from %s to unconfigured channel %s",
+                sender,
+                channel_name,
+            )
+            return
+
+        if channel_name in self.channels:
+            return
+
+        LOGGER.info("Received invite from %s to %s", sender, channel_name)
+        try:
+            await self.join(channel_name)
+        except Exception:
+            LOGGER.exception(
+                "Failed to join channel %s (invite from %s)",
+                channel_name,
+                sender,
+            )
+        else:
+            LOGGER.info("Joined channel %s (invite from %s)", channel_name, sender)
+
+    @Event.kick
+    async def on_kicked(
+        self,
+        sender: Sender,
+        channel: IStr,
+        target: IStr,
+        message: str,
+    ) -> None:
+        if target != self.nickname:
+            return
+
+        channel_name = str(channel)
+        if channel_name not in self.config.channels:
+            return
+
+        LOGGER.info(
+            "Rejoining configured channel %s after kick by %s: %s",
+            channel_name,
+            sender,
+            message,
+        )
+        try:
+            await self.join(channel_name)
+        except Exception:
+            LOGGER.exception(
+                "Failed to rejoin channel %s after kick by %s",
+                channel_name,
+                sender,
+            )
+        else:
+            LOGGER.info("Rejoined channel %s after kick by %s", channel_name, sender)
 
     @Event.privmsg
     async def on_message(
