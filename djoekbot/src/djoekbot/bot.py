@@ -55,8 +55,9 @@ class DjoekBot(IRCBot):
         if self.config.nickserv_password:
             await self.identify_to_nickserv()
 
-        await self.join(self.config.channel)
-        LOGGER.info("Joined channel %s", self.config.channel)
+        for channel in self.config.channels:
+            await self.join(channel)
+            LOGGER.info("Joined channel %s", channel)
         await self.wait_until_disconnected()
 
     async def identify_to_nickserv(self) -> None:
@@ -234,11 +235,14 @@ class DjoekBot(IRCBot):
         message: str,
         _is_query: object,
     ) -> None:
-        if channel != self.config.channel:
+        if channel is None:
+            return
+
+        channel_name = str(channel)
+        if channel_name not in self.config.channels:
             return
 
         message_text = str(message)
-        channel_name = str(channel)
         nickname = str(sender)
         command = parse_command(message_text)
 

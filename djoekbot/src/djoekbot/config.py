@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 from dataclasses import dataclass
+from typing import cast
 
 import dotenv
 
@@ -16,6 +17,22 @@ def _env_flag(name: str, default: str | None = None) -> bool:
     if value is None:
         return False
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_channels(values: list[str] | None) -> tuple[str, ...]:
+    if not values:
+        return ()
+
+    channels: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        for channel in value.split(","):
+            normalized = channel.strip()
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            channels.append(normalized)
+    return tuple(channels)
 
 
 @dataclass(frozen=True)
@@ -32,7 +49,7 @@ class BotConfig:
     nickname: str
     realname: str
     username: str
-    channel: str
+    channels: tuple[str, ...]
     server_password: str | None
     nickserv_account: str | None
     nickserv_password: str | None
@@ -40,6 +57,8 @@ class BotConfig:
 
 
 def parse_args() -> BotConfig:
+    env_channels = _parse_channels([os.getenv("DJOEKBOT_CHANNELS", "")])
+
     parser = argparse.ArgumentParser(description="IRC bot for djoek")
     parser.add_argument(
         "--host",
@@ -95,8 +114,10 @@ def parse_args() -> BotConfig:
     parser.add_argument("--username", default=os.getenv("DJOEKBOT_USERNAME"))
     parser.add_argument(
         "--channel",
-        default=os.getenv("DJOEKBOT_CHANNEL"),
-        required=os.getenv("DJOEKBOT_CHANNEL") is None,
+        dest="channels",
+        action="append",
+        default=None,
+        help="IRC channel to join; repeat or use a comma-separated value for multiple channels",
     )
     parser.add_argument(
         "--server-password", default=os.getenv("DJOEKBOT_SERVER_PASSWORD")
@@ -114,6 +135,10 @@ def parse_args() -> BotConfig:
     )
 
     args = parser.parse_args()
+    raw_channels = cast(list[str] | None, args.channels)
+    channels = _parse_channels(raw_channels) if raw_channels is not None else env_channels
+    if not channels:
+        parser.error("at least one channel must be provided via --channel or DJOEKBOT_CHANNELS")
     realname = args.realname or args.nickname
     username = args.username or args.nickname
 
@@ -130,7 +155,7 @@ def parse_args() -> BotConfig:
         nickname=args.nickname,
         realname=realname,
         username=username,
-        channel=args.channel,
+        channels=channels,
         server_password=args.server_password,
         nickserv_account=args.nickserv_account,
         nickserv_password=args.nickserv_password,
